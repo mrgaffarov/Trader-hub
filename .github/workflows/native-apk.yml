@@ -1,0 +1,61 @@
+name: Native APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master, native]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Manbani tayyorlash
+        run: |
+          if [ -f settings.gradle.kts ]; then
+            echo "KZ_DIR=." >> "$GITHUB_ENV"
+          elif [ -f native-src.zip ]; then
+            unzip -q native-src.zip -d src
+            echo "KZ_DIR=src" >> "$GITHUB_ENV"
+          else
+            echo "settings.gradle.kts ham, native-src.zip ham topilmadi"; exit 1
+          fi
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Gradle 8.9
+        run: |
+          curl -fsSL -o /tmp/gradle.zip https://services.gradle.org/distributions/gradle-8.9-bin.zip
+          unzip -q /tmp/gradle.zip -d /opt
+          echo "/opt/gradle-8.9/bin" >> "$GITHUB_PATH"
+
+      - name: Android SDK 35
+        run: |
+          SM="$(command -v sdkmanager || echo "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager")"
+          yes | "$SM" --licenses > /dev/null || true
+          "$SM" "platforms;android-35" "build-tools;35.0.0" > /dev/null
+
+      - name: Parity + zaxira testlari
+        run: |
+          cd "$KZ_DIR"
+          gradle :app:testDebugUnitTest --no-daemon --stacktrace
+          echo "--- test natijalari ---"
+          find app/build/test-results -name '*.xml' -exec grep -h '<testsuite' {} \; || true
+
+      - name: APK yig'ish
+        run: |
+          cd "$KZ_DIR"
+          gradle :app:assembleDebug --no-daemon --stacktrace
+          cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/trader-hub.apk"
+
+      - name: APK faylini yuklash
+        uses: actions/upload-artifact@v7
+        with:
+          name: trader-hub-apk
+          path: trader-hub.apk
+          if-no-files-found: error
+          
