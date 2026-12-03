@@ -8,24 +8,48 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      GRADLE_OPTS: >-
+        -Dorg.gradle.internal.http.connectionTimeout=120000
+        -Dorg.gradle.internal.http.socketTimeout=120000
+        -Dorg.gradle.internal.repository.max.retries=6
+        -Dorg.gradle.internal.repository.initial.backoff=2000
     steps:
       - uses: actions/checkout@v7
 
       - name: Manbani tayyorlash
         run: |
-          if [ -f settings.gradle.kts ]; then
-            echo "KZ_DIR=." >> "$GITHUB_ENV"
-          elif [ -f native-src.zip ]; then
+          if [ -f native-src.zip ]; then
+            echo "Manba: native-src.zip (repo manbasidan ustuvor)"
+            rm -rf src
             unzip -q native-src.zip -d src
-            echo "KZ_DIR=src" >> "$GITHUB_ENV"
+            KZ_DIR=src
+          elif [ -f settings.gradle.kts ]; then
+            echo "Manba: repo ildizidagi manba"
+            KZ_DIR=.
           else
             echo "settings.gradle.kts ham, native-src.zip ham topilmadi"; exit 1
           fi
+          echo "KZ_DIR=$KZ_DIR" >> "$GITHUB_ENV"
+          echo "--- versiya ---"
+          grep -E "versionCode|versionName" "$KZ_DIR/app/build.gradle.kts" || true
+          grep -q "material-icons-extended" "$KZ_DIR/app/build.gradle.kts" \
+            && echo "::warning::material-icons-extended hali ham bor" || true
 
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: 17
+
+      - name: Gradle dependency keshi
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle.kts', '**/*.gradle', '**/gradle.properties', '**/libs.versions.toml') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
 
       - name: Debug keystore (secrets bo'lmasa zaxira imzo)
         uses: actions/cache@v4
@@ -75,7 +99,7 @@ jobs:
         run: |
           cd "$KZ_DIR"
           for i in 1 2 3; do
-            if gradle :app:testDebugUnitTest --no-daemon --stacktrace; then
+            if gradle :app:testDebugUnitTest --no-daemon --stacktrace --console=plain --max-workers=2; then
               break
             fi
             echo "::warning::Test urinishi $i muvaffaqiyatsiz (tarmoq bo'lishi mumkin)"
@@ -93,7 +117,7 @@ jobs:
         run: |
           cd "$KZ_DIR"
           for i in 1 2 3; do
-            if gradle :app:assembleDebug --no-daemon --stacktrace; then
+            if gradle :app:assembleDebug --no-daemon --stacktrace --console=plain --max-workers=2; then
               break
             fi
             echo "::warning::Build urinishi $i muvaffaqiyatsiz"
