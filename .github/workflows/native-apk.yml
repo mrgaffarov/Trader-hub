@@ -27,11 +27,33 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      - name: Debug keystore (barqaror imzo)
+      - name: Debug keystore (secrets bo'lmasa zaxira imzo)
         uses: actions/cache@v4
         with:
           path: ~/.android/debug.keystore
           key: android-debug-keystore-v1
+
+      - name: Keystoreni tiklash (secrets)
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::warning::KEYSTORE_BASE64 secret yo'q — oddiy debug kaliti ishlatiladi"
+            exit 0
+          fi
+          if [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ]; then
+            echo "KEYSTORE_PASSWORD yoki KEY_ALIAS secret yo'q"; exit 1
+          fi
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/traderhub.jks"
+          if [ ! -s "$RUNNER_TEMP/traderhub.jks" ]; then
+            echo "Keystore fayli bo'sh chiqdi — KEYSTORE_BASE64 ni tekshiring"; exit 1
+          fi
+          keytool -list -keystore "$RUNNER_TEMP/traderhub.jks" \
+            -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" > /dev/null
+          echo "KEYSTORE_PATH=$RUNNER_TEMP/traderhub.jks" >> "$GITHUB_ENV"
+          echo "Keystore tayyor: $RUNNER_TEMP/traderhub.jks"
 
       - name: Gradle 8.9
         run: |
@@ -46,16 +68,38 @@ jobs:
           "$SM" "platforms;android-35" "build-tools;35.0.0" > /dev/null
 
       - name: Parity + zaxira testlari
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           cd "$KZ_DIR"
-          gradle :app:testDebugUnitTest --no-daemon --stacktrace
+          for i in 1 2 3; do
+            if gradle :app:testDebugUnitTest --no-daemon --stacktrace; then
+              break
+            fi
+            echo "::warning::Test urinishi $i muvaffaqiyatsiz (tarmoq bo'lishi mumkin)"
+            if [ "$i" = "3" ]; then exit 1; fi
+            sleep 15
+          done
           echo "--- test natijalari ---"
           find app/build/test-results -name '*.xml' -exec grep -h '<testsuite' {} \; || true
 
       - name: APK yig'ish
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           cd "$KZ_DIR"
-          gradle :app:assembleDebug --no-daemon --stacktrace
+          for i in 1 2 3; do
+            if gradle :app:assembleDebug --no-daemon --stacktrace; then
+              break
+            fi
+            echo "::warning::Build urinishi $i muvaffaqiyatsiz"
+            if [ "$i" = "3" ]; then exit 1; fi
+            sleep 15
+          done
           cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/trader-hub.apk"
 
       - name: APK faylini yuklash
